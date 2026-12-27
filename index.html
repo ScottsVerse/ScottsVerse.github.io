@@ -536,8 +536,8 @@ figure[data-reveal="ready"]{translate:0 50px;scale:.97}
 figure[data-pop][data-reveal="shown"]{animation-name:scrapbook-photo-pop}
 @keyframes scrapbook-pop{0%{opacity:.18;translate:var(--px,0px) var(--py,28px);scale:var(--ps,.89)}65%{opacity:1;translate:0 -2px;scale:1.018}100%{opacity:1;translate:0 0;scale:1}}
 [data-pop][data-reveal="shown"]{animation:scrapbook-pop 1700ms cubic-bezier(.22,.68,.24,1) var(--rd,0ms) backwards}
-[data-reveal="shown"]{opacity:1;translate:0 0;scale:1;transition-delay:var(--rd,0ms)}
-[data-quick-reveal][data-reveal]{transition:opacity var(--rt,1800ms) ease-in-out;translate:none;scale:1}
+[data-reveal="shown"]{opacity:1;translate:none;scale:none;transition-delay:var(--rd,0ms)}
+[data-quick-reveal][data-reveal]{transition:opacity var(--rt,1800ms) ease-in-out;translate:none;scale:none}
 figure[data-quick-reveal][data-reveal]{transition:opacity var(--rt,1700ms) cubic-bezier(.2,.65,.23,1)}
 [data-quick-reveal][data-reveal="ready"]{opacity:.20}
 }
@@ -658,6 +658,7 @@ window.addEventListener('hashchange',renderPage);renderPage();
       }
     }
     // Keep divider motion on its own layer so it never carries later paragraphs.
+    const mounts = [];
     for (const panel of page.querySelectorAll('.three article,.stories > a,.readgrid aside,.debate-links,.speech-group,.speech-group > section,section[id$="part-internship"]')) {
       const owner = items.find(el => panel.contains(el));
       if (!owner) continue;
@@ -669,44 +670,56 @@ window.addEventListener('hashchange',renderPage);renderPage();
         rule.style.setProperty('border-' + side + '-color',style.getPropertyValue('border-' + side + '-color'));
         rule.style[side] = '-' + style.getPropertyValue('border-' + side + '-width');
       }
-      if (style.position === 'static') panel.classList.add('entry-rule-position');
+      mounts.push({panel,rule,owner,relative:style.position === 'static'});
+    }
+    for (const {panel,rule,owner,relative} of mounts) {
+      if (relative) panel.classList.add('entry-rule-position');
       panel.classList.add('entry-rule-host');
       panel.append(rule);
       edges.push({rule,owner});
     }
-    function syncRules() {
-      for (const {rule,owner} of edges) {
-        if (rule.dataset.reveal === owner.dataset.reveal) continue;
-        rule.style.setProperty('--rt', owner.style.getPropertyValue('--rt'));
-        rule.dataset.reveal = owner.dataset.reveal;
-        rule.style.setProperty('--rd',owner.style.getPropertyValue('--rd'));
-      }
+    // Group dividers with their text once. Only update elements crossing a threshold.
+    const rules = new Map();
+    for (const {owner,rule} of edges) {
+      if (!rules.has(owner)) rules.set(owner,[]);
+      rules.get(owner).push(rule);
     }
-    let frame = 0, positions = [];
+    const rows = items.map(el => ({
+      el, group:[el,...(rules.get(el)||[])],
+      photo:el.matches('figure.scrap-print'), quick:quickReveal.has(el),
+      button:el.matches('a, .button'),
+      stage:el.matches('.button') ? 3 : el.matches('figure') ? 2 : el.matches('p:not(.kicker),aside a') ? 1 : 0
+    }));
+    let frame = 0, dirty = true, height = 0;
     function measure() {
-      positions = items.map(el => {
+      dirty = false;
+      height = innerHeight;
+      for (const row of rows) {
         let top = 0;
-        for (let n = el; n; n = n.offsetParent) top += n.offsetTop;
-        return top;
-      });
-    }
-    const photoBounds = new Map();
-    const photos = new Set(page.querySelectorAll('figure.scrap-print'));
-    measure();
-    items.forEach((el,i) => {
-      const rect = el.getBoundingClientRect();
-      const opening = rect.bottom > 0 && rect.top < innerHeight;
-      const stage = el.matches('.button') ? 3 : el.matches('figure') ? 2 : el.matches('p:not(.kicker),aside a') ? 1 : 0;
-      el.style.setProperty('--rd', (quickReveal.has(el) ? 0 : stage * 160) + 'ms');
-      if (quickReveal.has(el)) el.setAttribute('data-quick-reveal','');
-      if (opening) el.setAttribute('data-pop',pop);
-      if (photos.has(el)) {
-        el.dataset.reveal = 'ready';
-        return;
+        for (let n = row.el; n; n = n.offsetParent) top += n.offsetTop;
+        row.top = top;
+        row.bottom = top + row.el.offsetHeight;
       }
-      el.dataset.reveal = opening || positions[i] < scrollY ? 'shown' : 'ready';
-    });
-    syncRules();
+    }
+    function reveal(row,shown,ms) {
+      if (row.shown === shown) return;
+      row.shown = shown;
+      if (!shown && ms) row.el.removeAttribute('data-pop');
+      for (const node of row.group) {
+        if (ms) node.style.setProperty('--rt',ms+'ms');
+        node.dataset.reveal = shown ? 'shown' : 'ready';
+      }
+    }
+    measure();
+    const start = scrollY;
+    for (const row of rows) {
+      const {el,quick,photo,stage} = row;
+      const opening = row.bottom > start && row.top < start + height;
+      for (const node of row.group) node.style.setProperty('--rd',(quick ? 0 : stage*160)+'ms');
+      if (quick) el.setAttribute('data-quick-reveal','');
+      if (opening) el.setAttribute('data-pop',pop);
+      reveal(row,!photo && (opening || row.top < start));
+    }
     let lastY = scrollY, lastTime = performance.now(), speed = 0;
     function update(now) {
       frame = 0;
@@ -720,41 +733,23 @@ window.addEventListener('hashchange',renderPage);renderPage();
         lastY = y;
       }
       const pace = Math.max(0, Math.min(1, (speed - 0.2) / 1.8));
-      const duration = Math.round(2500 - 2100 * pace) + 'ms';
-      const bottom = y + innerHeight;
-      for (const photo of photos) photoBounds.set(photo, photo.getBoundingClientRect());
-      items.forEach((el,i) => {
-        const isQuick = quickReveal.has(el);
-        const timing = isQuick && el.matches('a, .button') ? Math.round(1800 - 600 * pace) + 'ms' : duration;
-        const state = el.dataset.reveal;
-        if (photos.has(el)) {
-          const rect = photoBounds.get(el);
-          const inset = 16;
-          const visible = rect.top < innerHeight - inset && rect.bottom > inset;
-          const outside = rect.bottom < -24 || rect.top > innerHeight + 24;
-          if (outside) el.removeAttribute('data-pop');
-          if ((state === 'ready' && visible) || (state === 'shown' && outside)) {
-            el.style.setProperty('--rt', duration);
-            el.dataset.reveal = visible ? 'shown' : 'ready';
-          }
-          return;
-        }
-        if (state === 'ready' && positions[i] <= bottom - (isQuick ? 0 : 16)) {
-          el.style.setProperty('--rt', timing);
-          el.dataset.reveal = 'shown';
-        }
-        else if (state === 'shown' && positions[i] > bottom + 24) {
-          el.style.setProperty('--rt', timing);
-          el.removeAttribute('data-pop');
-          el.dataset.reveal = 'ready';
-        }
-      });
-      syncRules();
+      if (dirty) measure();
+      const duration = Math.round(2500 - 2100 * pace);
+      const buttons = Math.round(1800 - 600 * pace);
+      const bottom = y + height;
+      for (const row of rows) {
+        if (row.shown) {
+          if (row.top <= bottom+24 && (!row.photo || row.bottom >= y-24)) continue;
+        } else if (row.photo ? (row.top >= bottom-16 || row.bottom <= y+16)
+                             : row.top > bottom-(row.quick ? 0 : 16)) continue;
+        reveal(row,!row.shown,row.quick && row.button ? buttons : duration);
+      }
     }
     function schedule() { if (!frame) frame = requestAnimationFrame(update); }
-    function resize() { measure(); schedule(); }
-    // Commit the photo starting opacity before revealing initially visible prints.
-    for (const photo of photos) getComputedStyle(photo).opacity;
+    function resize() { dirty = true; schedule(); }
+    // Commit all initial photo styles together before their first fade.
+    const firstPhoto = rows.find(row => row.photo);
+    if (firstPhoto) getComputedStyle(firstPhoto.el).opacity;
     schedule();
     window.addEventListener('scroll',schedule,{passive:true});
     window.addEventListener('resize',resize);
