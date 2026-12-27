@@ -529,19 +529,35 @@ body:has([data-page="index"]:not([hidden])) .foot{border-top:1px solid var(--nav
 }
 
 @media(prefers-reduced-motion:no-preference){
-[data-reveal]{transition:opacity var(--rt,1700ms) cubic-bezier(.2,.65,.23,1),translate var(--rt,1700ms) cubic-bezier(.2,.65,.23,1),scale var(--rt,1700ms) cubic-bezier(.2,.65,.23,1)}
-[data-reveal="ready"]{opacity:.20;translate:0 36px}
-figure[data-reveal="ready"]{translate:0 50px;scale:.97}
-@keyframes scrapbook-photo-pop{0%{translate:var(--px,0px) var(--py,28px);scale:var(--ps,.89)}65%{translate:0 -2px;scale:1.018}100%{translate:0 0;scale:1}}
-figure[data-pop][data-reveal="shown"]{animation-name:scrapbook-photo-pop}
-@keyframes scrapbook-pop{0%{opacity:.18;translate:var(--px,0px) var(--py,28px);scale:var(--ps,.89)}65%{opacity:1;translate:0 -2px;scale:1.018}100%{opacity:1;translate:0 0;scale:1}}
-[data-pop][data-reveal="shown"]{animation:scrapbook-pop 1700ms cubic-bezier(.22,.68,.24,1) var(--rd,0ms) backwards}
-[data-reveal="shown"]{opacity:1;translate:none;scale:none;transition-delay:var(--rd,0ms)}
-[data-quick-reveal][data-reveal]{transition:opacity var(--rt,1800ms) ease-in-out;translate:none;scale:none}
-figure[data-quick-reveal][data-reveal]{transition:opacity var(--rt,1700ms) cubic-bezier(.2,.65,.23,1)}
-[data-quick-reveal][data-reveal="ready"]{opacity:.20}
+  /* Set the initial pose without a transition. Only viewport crossings use one. */
+  [data-reveal="ready"]{opacity:.2}
+  [data-reveal="ready"]:not([data-quick-reveal]){transform:translateY(36px)}
+  [data-scroll]{
+    transition-property:opacity,transform;
+    transition-duration:var(--rt);
+    transition-timing-function:cubic-bezier(.24,.4,.22,1);
+  }
+  [data-scroll][data-reveal="shown"]{transition-delay:min(var(--rd,0ms),calc(var(--rt) * .08))}
+  [data-scroll][data-quick-reveal]{transition-property:opacity}
+  [data-scroll][data-button]{transition-timing-function:ease-in-out}
+  /* Move each print and its caption together. Ease to rest before settling back. */
+  @keyframes page-pop{
+    0%{transform:translate3d(var(--px,0px),var(--py,26px),0) scale(var(--ps,.96))}
+    65%{transform:translate3d(0,-2px,0) scale(1.009);animation-timing-function:ease-in-out}
+    100%{transform:translate3d(0,0,0) scale(1)}
+  }
+  @keyframes page-fade{from{opacity:var(--start-alpha,.18)}to{opacity:1}}
+  [data-pop="left"]{--px:-18px;--py:14px;--ps:.975}
+  [data-pop="right"]{--px:18px;--py:14px;--ps:.975}
+  [data-pop="zoom"]{--py:6px;--ps:.94}
+  figure[data-pop]{--start-alpha:.2;--fade-time:2500ms;--ps:.92}
+  figure[data-pop="zoom"]{--ps:.89}
+  [data-pop][data-reveal="shown"]{
+    animation:page-pop 1700ms cubic-bezier(.26,.36,.26,1) var(--rd,0ms) backwards,
+              page-fade var(--fade-time,1105ms) cubic-bezier(.24,.4,.22,1) var(--rd,0ms) backwards;
+  }
 }
-[data-pop="left"]{--px:-18px;--py:14px;--ps:.94}[data-pop="right"]{--px:18px;--py:14px;--ps:.94}[data-pop="zoom"]{--py:6px;--ps:.85}.moving-rules{position:relative;border-block-color:transparent}.moving-rule{position:absolute;left:0;right:0;height:1px;pointer-events:none;background:var(--navy)}.rule-top{top:-1px}.rule-bottom{bottom:-1px}
+.moving-rules{position:relative;border-block-color:transparent}.moving-rule{position:absolute;left:0;right:0;height:1px;pointer-events:none;background:var(--navy)}.rule-top{top:-1px}.rule-bottom{bottom:-1px}
 .entry-rule-host{border-color:transparent!important}.entry-rule-host:not(aside){position:relative}.readgrid aside.entry-rule-position{position:relative}.entry-rule{position:absolute;pointer-events:none;border-width:inherit;border-style:inherit;border-radius:inherit}
 </style><link rel="icon" type="image/svg+xml" href="favicon.svg"></head>
 <body>
@@ -704,21 +720,25 @@ window.addEventListener('hashchange',renderPage);renderPage();
     function reveal(row,shown,ms) {
       if (row.shown === shown) return;
       row.shown = shown;
-      if (!shown && ms) row.el.removeAttribute('data-pop');
       for (const node of row.group) {
+        if (!shown) node.removeAttribute('data-pop');
         if (ms) node.style.setProperty('--rt',ms+'ms');
+        node.toggleAttribute('data-scroll', !!ms);
         node.dataset.reveal = shown ? 'shown' : 'ready';
       }
     }
     measure();
     const start = scrollY;
     for (const row of rows) {
-      const {el,quick,photo,stage} = row;
+      const {quick,photo,stage} = row;
       const opening = row.bottom > start && row.top < start + height;
-      for (const node of row.group) node.style.setProperty('--rd',(quick ? 0 : stage*160)+'ms');
-      if (quick) el.setAttribute('data-quick-reveal','');
-      if (opening) el.setAttribute('data-pop',pop);
-      reveal(row,!photo && (opening || row.top < start));
+      for (const node of row.group) {
+        node.style.setProperty('--rd',(quick ? 0 : stage*160)+'ms');
+        if (quick) node.setAttribute('data-quick-reveal','');
+        if (row.button) node.setAttribute('data-button','');
+        if (opening) node.setAttribute('data-pop',pop);
+      }
+      reveal(row,opening || (!photo && row.top < start));
     }
     let lastY = scrollY, lastTime = performance.now(), speed = 0;
     function update(now) {
@@ -742,15 +762,14 @@ window.addEventListener('hashchange',renderPage);renderPage();
           if (row.top <= bottom+24 && (!row.photo || row.bottom >= y-24)) continue;
         } else if (row.photo ? (row.top >= bottom-16 || row.bottom <= y+16)
                              : row.top > bottom-(row.quick ? 0 : 16)) continue;
-        reveal(row,!row.shown,row.quick && row.button ? buttons : duration);
+        // Skip work for rows jumped over by a fast fling or an in-page link.
+        const nearby = row.bottom >= y-96 && row.top <= bottom+96;
+        const ms = row.button ? buttons : duration;
+        reveal(row,!row.shown,nearby ? ms : 0);
       }
     }
     function schedule() { if (!frame) frame = requestAnimationFrame(update); }
     function resize() { dirty = true; schedule(); }
-    // Commit all initial photo styles together before their first fade.
-    const firstPhoto = rows.find(row => row.photo);
-    if (firstPhoto) getComputedStyle(firstPhoto.el).opacity;
-    schedule();
     window.addEventListener('scroll',schedule,{passive:true});
     window.addEventListener('resize',resize);
     const sizes = window.ResizeObserver && new ResizeObserver(resize);
@@ -763,6 +782,8 @@ window.addEventListener('hashchange',renderPage);renderPage();
       for (const {rule} of edges) { rule.parentElement.classList.remove("moving-rules","entry-rule-host","entry-rule-position"); rule.remove(); }
       for (const el of items) {
         delete el.dataset.quickReveal;
+        delete el.dataset.button;
+        delete el.dataset.scroll;
         delete el.dataset.reveal;
         el.removeAttribute('data-pop');
         el.style.removeProperty('--rd');
